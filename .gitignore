@@ -1,0 +1,13 @@
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+
+# local secrets
+.env
+.env.*
+!.env.example
+tokens.json
+
+# generated output
+dns_names.txt
