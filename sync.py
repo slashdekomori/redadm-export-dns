@@ -30,22 +30,6 @@ from get_token import login
 
 HOSTNAME_RE = re.compile(r"^[A-Za-z0-9.-]+$")
 
-SCHEMA = """
-CREATE TABLE IF NOT EXISTS redos_devices(
-  guid TEXT PRIMARY KEY,
-  dns_name TEXT NOT NULL,
-  ip TEXT
-);
-CREATE TABLE IF NOT EXISTS redos_export_status(
-  id INTEGER PRIMARY KEY CHECK(id = 1),
-  last_ok_at TIMESTAMPTZ,
-  host_count INTEGER NOT NULL DEFAULT 0,
-  last_attempt_at TIMESTAMPTZ NOT NULL,
-  last_error TEXT NOT NULL DEFAULT ''
-);
-"""
-
-
 class ExportError(RuntimeError):
     pass
 
@@ -212,10 +196,7 @@ def resolve_all(hosts: list[str], dns_server: str | None, timeout: float, worker
 
 # ---------------------------------------------------------------- database
 def connect(database_url: str) -> psycopg.Connection:
-    c = psycopg.connect(database_url, row_factory=dict_row, connect_timeout=10, autocommit=True)
-    with c.transaction():
-        c.execute(SCHEMA)
-    return c
+    return psycopg.connect(database_url, row_factory=dict_row, connect_timeout=10, autocommit=True)
 
 
 def last_host_count(c: psycopg.Connection) -> int:

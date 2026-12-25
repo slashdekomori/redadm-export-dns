@@ -73,6 +73,14 @@ class RunOnceTests(unittest.TestCase):
         self.admin = psycopg.connect(make_conninfo(**{**params, "dbname": "postgres"}), autocommit=True)
         self.admin.execute(f'CREATE DATABASE "{self.dbname}"')
         self.url = make_conninfo(**{**params, "dbname": self.dbname})
+        with psycopg.connect(self.url, autocommit=True) as c:
+            c.execute("""CREATE TABLE redos_devices(
+                guid TEXT PRIMARY KEY, dns_name TEXT NOT NULL, ip TEXT)""")
+            c.execute("""CREATE TABLE redos_export_status(
+                id INTEGER PRIMARY KEY CHECK(id = 1), last_ok_at TIMESTAMPTZ,
+                host_count INTEGER NOT NULL DEFAULT 0,
+                last_attempt_at TIMESTAMPTZ NOT NULL,
+                last_error TEXT NOT NULL DEFAULT '')""")
         self.cfg = cfg(self.url)
 
     def tearDown(self):
