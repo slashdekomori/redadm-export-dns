@@ -42,6 +42,10 @@ ENV_ACCESS_KEYS = ("REDADM_ACCESS_TOKEN", "REDADM_TOKEN")
 ENV_REFRESH_KEYS = ("REDADM_REFRESH_TOKEN", "REDADM_REFRESH")
 
 
+class IncompleteListError(RuntimeError):
+    """The API returned a plateau and completeness could not be confirmed."""
+
+
 # --------------------------------------------------------------------------- .env
 def parse_env_text(text: str) -> dict[str, str]:
     """Tiny .env parser: KEY=VALUE, optional `export `, quotes, # comments."""
@@ -207,7 +211,7 @@ def _row_key(r: dict) -> str:
 
 
 def _resolve_plateau(base_url: str, token: str, timeout: float, rows: list[dict], page_size: int,
-                     refresh_token: str | None = None, reason: str = "") -> list[dict]:
+                     refresh_token: str | None = None, reason: str = "", strict: bool = False) -> list[dict]:
     """The server answered with exactly `page_size` rows no matter how big we ask.
 
     That means either (a) the list really has exactly that many rows, or (b) the
@@ -235,17 +239,20 @@ def _resolve_plateau(base_url: str, token: str, timeout: float, rows: list[dict]
         page += 1
     if pagination_works:
         return combined
-    print(
-        f"warning: got exactly {len(rows)} computers and could not confirm the list is complete "
+    msg = (
+        f"got exactly {len(rows)} computers and could not confirm the list is complete "
         f"({reason or 'the server returns the same rows for any larger page_size'} and has no working "
-        f"page cursor). If you expect more hosts, check the API.",
-        file=sys.stderr,
+        f"page cursor). If you expect more hosts, check the API."
     )
+    if strict:
+        raise IncompleteListError(msg)
+    print(f"warning: {msg}", file=sys.stderr)
     return combined
 
 
 def fetch_all_computers(base_url: str, token: str, timeout: float, page_size: int = 10000,
-                        refresh_token: str | None = None, max_page_size: int = 1_000_000) -> list[dict]:
+                        refresh_token: str | None = None, max_page_size: int = 1_000_000,
+                        strict: bool = False) -> list[dict]:
     """Fetch every computer, whatever the count.
 
     The API only paginates through `page_size` (page/offset params are ignored
@@ -262,12 +269,13 @@ def fetch_all_computers(base_url: str, token: str, timeout: float, page_size: in
             if n and prev_n is not None and n == prev_n and prev_n == prev_size:
                 # same count for page_size=n and for this bigger one: exact total
                 # or a server cap at n -- try real pagination to find out
-                return _resolve_plateau(base_url, token, timeout, rows, prev_size, refresh_token)
+                return _resolve_plateau(base_url, token, timeout, rows, prev_size, refresh_token,
+                                        strict=strict)
             return rows
         # n == size: the list may be longer than requested
         if size >= max_page_size:
             return _resolve_plateau(base_url, token, timeout, rows, size, refresh_token,
-                                    reason=f"max_page_size={max_page_size} reached")
+                                    reason=f"max_page_size={max_page_size} reached", strict=strict)
         prev_n, prev_size = n, size
         size = min(size * 2, max_page_size)
 
@@ -301,6 +309,8 @@ def main() -> int:
     ap.add_argument("--env-file", metavar="FILE", default=None,
                     help="read tokens from this .env (default: search .env in cwd/parents and script dir/parents)")
     ap.add_argument("--no-browser", action="store_true", help="never borrow tokens from the browser")
+    ap.add_argument("--strict", action="store_true",
+                    help="fail with exit code 1 when completeness of the computer list cannot be confirmed")
     ap.add_argument("--sort", action="store_true", help="sort rows by name")
     args = ap.parse_args()
 
@@ -353,8 +363,12 @@ def main() -> int:
               file=sys.stderr)
         return 2
 
-    rows = fetch_all_computers(args.base_url, token, args.timeout, args.page_size, refresh,
-                               max_page_size=args.max_page_size)
+    try:
+        rows = fetch_all_computers(args.base_url, token, args.timeout, args.page_size, refresh,
+                                   max_page_size=args.max_page_size, strict=args.strict)
+    except IncompleteListError as e:
+        print(f"error: {e}", file=sys.stderr)
+        return 1
     if args.sort:
         rows.sort(key=lambda r: (r.get("name") or r.get("dNSHostName") or "").lower())
     emit(rows, args.out)

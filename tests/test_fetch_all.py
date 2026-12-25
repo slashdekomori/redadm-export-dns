@@ -82,6 +82,18 @@ class FetchAllTests(unittest.TestCase):
         self.assertIn("warning", warn)
         self.assertIn("exactly 2000", warn)
 
+    def test_exact_boundary_total_strict_raises(self):
+        fake = FakeAPI(total=2000)
+        with mock.patch.object(rc, "api_get", fake):
+            with self.assertRaises(rc.IncompleteListError):
+                rc.fetch_all_computers(BASE, "tok", 5, page_size=1000, strict=True)
+
+    def test_capped_server_without_pagination_strict_raises(self):
+        fake = FakeAPI(total=3000, cap=1000, paged=False)
+        with mock.patch.object(rc, "api_get", fake):
+            with self.assertRaises(rc.IncompleteListError):
+                rc.fetch_all_computers(BASE, "tok", 5, page_size=1000, strict=True)
+
     def test_capped_server_uses_page_cursor_if_available(self):
         fake = FakeAPI(total=3500, cap=1000, paged=True)
         rows, warn = run(fake, page_size=1000)

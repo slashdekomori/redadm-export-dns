@@ -1,0 +1,10 @@
+services:
+  exporter:
+    build: .
+    image: redadm-export-dns:latest
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      IPAM_DB: /data/ipam.db
+    volumes:
+      - ${IPAM_VOLUME:-slashipam-dev_ipam-data}:/data

@@ -87,7 +87,7 @@ class MainPrecedenceTests(unittest.TestCase):
             out = Path(d) / "names.txt"
             captured = {}
 
-            def fake_fetch(base_url, token, timeout, page_size, refresh_token=None, max_page_size=0):
+            def fake_fetch(base_url, token, timeout, page_size, refresh_token=None, max_page_size=0, strict=False):
                 captured["base_url"] = base_url
                 captured["token"] = token
                 captured["refresh"] = refresh_token
@@ -112,7 +112,7 @@ class MainPrecedenceTests(unittest.TestCase):
             envp.write_text("REDADM_URL=http://redadm.test\nREDADM_ACCESS_TOKEN=env-access\nREDADM_REFRESH_TOKEN=env-refresh\n")
             captured = {}
 
-            def fake_fetch(base_url, token, timeout, page_size, refresh_token=None, max_page_size=0):
+            def fake_fetch(base_url, token, timeout, page_size, refresh_token=None, max_page_size=0, strict=False):
                 captured["token"] = token
                 return []
 
