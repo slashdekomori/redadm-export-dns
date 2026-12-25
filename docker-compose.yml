@@ -7,4 +7,9 @@ services:
     environment:
       IPAM_DB: /data/ipam.db
     volumes:
-      - ${IPAM_VOLUME:-slashipam-dev_ipam-data}:/data
+      - data:/data
+
+volumes:
+  data:
+    external: true
+    name: ${IPAM_VOLUME:-slashipam-dev_ipam-data}
