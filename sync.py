@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Export RedADM computers into a shared SQLite database.
+"""Export RedADM computers into a PostgreSQL database.
 
 Logs in with a username and password on every run, fetches the full computer
 list (failing if its completeness cannot be confirmed), validates DNS names,
@@ -14,7 +14,6 @@ import argparse
 import os
 import re
 import socket
-import sqlite3
 import struct
 import sys
 import time
@@ -22,6 +21,9 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+
+import psycopg
+from psycopg.rows import dict_row
 
 import redadm_computers as rc
 from get_token import login
@@ -36,9 +38,9 @@ CREATE TABLE IF NOT EXISTS redos_devices(
 );
 CREATE TABLE IF NOT EXISTS redos_export_status(
   id INTEGER PRIMARY KEY CHECK(id = 1),
-  last_ok_at TEXT,
+  last_ok_at TIMESTAMPTZ,
   host_count INTEGER NOT NULL DEFAULT 0,
-  last_attempt_at TEXT NOT NULL,
+  last_attempt_at TIMESTAMPTZ NOT NULL,
   last_error TEXT NOT NULL DEFAULT ''
 );
 """
@@ -53,7 +55,7 @@ class Config:
     base_url: str
     username: str
     password: str
-    db_path: str
+    database_url: str
     dns_server: str | None
     dns_timeout: float
     dns_workers: int
@@ -63,7 +65,7 @@ class Config:
 
     @classmethod
     def from_env(cls) -> "Config":
-        missing = [k for k in ("REDADM_URL", "REDADM_USERNAME", "REDADM_PASSWORD") if not os.environ.get(k)]
+        missing = [k for k in ("REDADM_URL", "REDADM_USERNAME", "REDADM_PASSWORD", "DATABASE_URL") if not os.environ.get(k)]
         if missing:
             raise ValueError("missing environment variable(s): " + ", ".join(missing))
         try:
@@ -71,7 +73,7 @@ class Config:
                 base_url=os.environ["REDADM_URL"].strip(),
                 username=os.environ["REDADM_USERNAME"],
                 password=os.environ["REDADM_PASSWORD"],
-                db_path=os.environ.get("IPAM_DB", "/data/ipam.db"),
+                database_url=os.environ["DATABASE_URL"],
                 dns_server=(os.environ.get("DNS_SERVER") or "").strip() or None,
                 dns_timeout=float(os.environ.get("DNS_TIMEOUT", "3")),
                 dns_workers=int(os.environ.get("DNS_WORKERS", "16")),
@@ -90,8 +92,8 @@ class Config:
         return cfg
 
 
-def now_iso() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+def now_dt() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 def load_dotenv() -> None:
@@ -209,43 +211,43 @@ def resolve_all(hosts: list[str], dns_server: str | None, timeout: float, worker
 
 
 # ---------------------------------------------------------------- database
-def connect(db_path: str) -> sqlite3.Connection:
-    c = sqlite3.connect(db_path, timeout=10, check_same_thread=False)
-    c.row_factory = sqlite3.Row
-    c.execute("PRAGMA busy_timeout=10000")
-    c.execute("PRAGMA journal_mode=WAL")
-    c.executescript(SCHEMA)
+def connect(database_url: str) -> psycopg.Connection:
+    c = psycopg.connect(database_url, row_factory=dict_row, connect_timeout=10, autocommit=True)
+    with c.transaction():
+        c.execute(SCHEMA)
     return c
 
 
-def last_host_count(c: sqlite3.Connection) -> int:
+def last_host_count(c: psycopg.Connection) -> int:
     r = c.execute("SELECT host_count FROM redos_export_status WHERE id=1").fetchone()
     return int(r["host_count"]) if r else 0
 
 
-def write_success(c: sqlite3.Connection, devices: list[tuple[str, str, str | None]], ts: str) -> None:
-    with c:
+def write_success(c: psycopg.Connection, devices: list[tuple[str, str, str | None]], ts: datetime) -> None:
+    with c.transaction():
         c.execute("DELETE FROM redos_devices")
-        c.executemany("INSERT INTO redos_devices(guid,dns_name,ip) VALUES(?,?,?)", devices)
+        with c.cursor() as cur:
+            cur.executemany("INSERT INTO redos_devices(guid,dns_name,ip) VALUES(%s,%s,%s)", devices)
         c.execute("""INSERT INTO redos_export_status(id,last_ok_at,host_count,last_attempt_at,last_error)
-            VALUES(1,?,?,?,'')
+            VALUES(1,%s,%s,%s,'')
             ON CONFLICT(id) DO UPDATE SET last_ok_at=excluded.last_ok_at,
                 host_count=excluded.host_count, last_attempt_at=excluded.last_attempt_at, last_error=''""",
                   (ts, len(devices), ts))
 
 
-def write_failure(c: sqlite3.Connection, ts: str, error: str) -> None:
-    with c:
+def write_failure(c: psycopg.Connection, ts: datetime, error: str) -> None:
+    with c.transaction():
         c.execute("""INSERT INTO redos_export_status(id,last_ok_at,host_count,last_attempt_at,last_error)
-            VALUES(1,NULL,0,?,?)
+            VALUES(1,NULL,0,%s,%s)
             ON CONFLICT(id) DO UPDATE SET last_attempt_at=excluded.last_attempt_at, last_error=excluded.last_error""",
                   (ts, error[:1000]))
 
 
 # ---------------------------------------------------------------- run
 def run_once(cfg: Config, fetch_fn=fetch_devices, resolve_fn=resolve_all) -> bool:
-    ts = now_iso()
-    c = connect(cfg.db_path)
+    ts = now_dt()
+    stamp = ts.strftime("%Y-%m-%dT%H:%M:%SZ")
+    c = connect(cfg.database_url)
     try:
         devices = fetch_fn(cfg)
         if not devices:
@@ -258,21 +260,21 @@ def run_once(cfg: Config, fetch_fn=fetch_devices, resolve_fn=resolve_all) -> boo
         rows = [(guid, host, ips.get(host)) for guid, host, _ in devices]
         write_success(c, rows, ts)
         resolved = sum(1 for r in rows if r[2])
-        print(f"[{ts}] exported {len(rows)} devices ({resolved} resolved)", flush=True)
+        print(f"[{stamp}] exported {len(rows)} devices ({resolved} resolved)", flush=True)
         return True
     except Exception as e:  # noqa: BLE001
         try:
             write_failure(c, ts, str(e))
-        except sqlite3.Error as db_err:
-            print(f"[{ts}] could not record failure: {db_err}", file=sys.stderr, flush=True)
-        print(f"[{ts}] export failed: {e}", file=sys.stderr, flush=True)
+        except psycopg.Error as db_err:
+            print(f"[{stamp}] could not record failure: {db_err}", file=sys.stderr, flush=True)
+        print(f"[{stamp}] export failed: {e}", file=sys.stderr, flush=True)
         return False
     finally:
         c.close()
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Export RedADM computers into a shared SQLite database.")
+    ap = argparse.ArgumentParser(description="Export RedADM computers into a PostgreSQL database.")
     ap.add_argument("--once", action="store_true", help="run one export and exit")
     args = ap.parse_args(argv)
     load_dotenv()

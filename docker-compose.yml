@@ -2,14 +2,12 @@ services:
   exporter:
     build: .
     image: redadm-export-dns:latest
+    container_name: ${CONTAINER_NAME:-exporter}
     restart: unless-stopped
     env_file: .env
-    environment:
-      IPAM_DB: /data/ipam.db
-    volumes:
-      - data:/data
+    networks: [dbnet]
 
-volumes:
-  data:
+networks:
+  dbnet:
     external: true
-    name: ${IPAM_VOLUME:-ipam-data}
+    name: ${DB_NETWORK:-dbnet}

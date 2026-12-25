@@ -1,6 +1,7 @@
 FROM python:3.12-slim
 WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
 COPY redadm_computers.py get_token.py sync.py ./
-ENV PYTHONUNBUFFERED=1 IPAM_DB=/data/ipam.db
-VOLUME /data
+ENV PYTHONUNBUFFERED=1
 CMD ["python", "-u", "sync.py"]

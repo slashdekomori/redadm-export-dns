@@ -1,25 +1,30 @@
 #!/usr/bin/env python3
-"""Tests for sync.py (RedADM -> shared SQLite export).
+"""Tests for sync.py (RedADM -> shared PostgreSQL export).
 
 Run from the project dir:  python3 -m unittest discover -s tests -v
 """
 from __future__ import annotations
 
+import os
 import socket
-import sqlite3
 import struct
 import sys
-import tempfile
 import unittest
+import uuid
 from pathlib import Path
+
+import psycopg
+from psycopg.conninfo import conninfo_to_dict, make_conninfo
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import redadm_computers as rc  # noqa: E402
 import sync  # noqa: E402
 
+ADMIN_URL = os.environ.get("TEST_DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:5432/postgres")
 
-def cfg(db_path, **kw):
-    base = dict(base_url="http://redadm.test", username="u", password="p", db_path=str(db_path),
+
+def cfg(url, **kw):
+    base = dict(base_url="http://redadm.test", username="u", password="p", database_url=url,
                 dns_server=None, dns_timeout=1.0, dns_workers=2, min_ratio=0.5, interval=60,
                 http_timeout=5.0)
     base.update(kw)
@@ -63,19 +68,20 @@ class DnsParseTests(unittest.TestCase):
 
 class RunOnceTests(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory()
-        self.db = Path(self.tmp.name) / "ipam.db"
-        self.cfg = cfg(self.db)
+        self.dbname = "test_" + uuid.uuid4().hex[:12]
+        params = conninfo_to_dict(ADMIN_URL)
+        self.admin = psycopg.connect(make_conninfo(**{**params, "dbname": "postgres"}), autocommit=True)
+        self.admin.execute(f'CREATE DATABASE "{self.dbname}"')
+        self.url = make_conninfo(**{**params, "dbname": self.dbname})
+        self.cfg = cfg(self.url)
 
     def tearDown(self):
-        self.tmp.cleanup()
+        self.admin.execute(f'DROP DATABASE IF EXISTS "{self.dbname}" WITH (FORCE)')
+        self.admin.close()
 
     def query(self, sql, args=()):
-        c = sqlite3.connect(self.db)
-        try:
+        with psycopg.connect(self.url, autocommit=True) as c:
             return c.execute(sql, args).fetchall()
-        finally:
-            c.close()
 
     def test_good_run_writes_devices_and_status(self):
         def resolve(hosts, dns_server, timeout, workers):
