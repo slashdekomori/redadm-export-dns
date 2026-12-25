@@ -12,4 +12,4 @@ services:
 volumes:
   data:
     external: true
-    name: ${IPAM_VOLUME:-slashipam-dev_ipam-data}
+    name: ${IPAM_VOLUME:-ipam-data}

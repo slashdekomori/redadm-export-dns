@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Tests for sync.py (RedADM -> slashipam SQLite export).
+"""Tests for sync.py (RedADM -> shared SQLite export).
 
 Run from the project dir:  python3 -m unittest discover -s tests -v
 """

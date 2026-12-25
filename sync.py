@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Export RedADM computers into the shared slashipam database.
+"""Export RedADM computers into a shared SQLite database.
 
 Logs in with a username and password on every run, fetches the full computer
 list (failing if its completeness cannot be confirmed), validates DNS names,
@@ -272,7 +272,7 @@ def run_once(cfg: Config, fetch_fn=fetch_devices, resolve_fn=resolve_all) -> boo
 
 
 def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="Export RedADM computers into slashipam's database.")
+    ap = argparse.ArgumentParser(description="Export RedADM computers into a shared SQLite database.")
     ap.add_argument("--once", action="store_true", help="run one export and exit")
     args = ap.parse_args(argv)
     load_dotenv()

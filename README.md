@@ -68,11 +68,11 @@ REDADM_REFRESH_TOKEN=<refresh-token>
 
 `REDADM_URL` is required (via `.env`, the environment, or `--base-url`).
 
-### Sync to slashipam (RedOS devices)
+### Sync to a shared database (RedOS devices)
 
 `sync.py` logs in with username and password on every run, fetches the full computer list in
 strict mode (an unconfirmed list fails the run), validates hostnames, resolves them to IPv4
-through `DNS_SERVER`, and replaces `redos_devices` in the shared slashipam database in one
+through `DNS_SERVER`, and replaces `redos_devices` in the shared SQLite database in one
 transaction. A run with no hosts or fewer than `MIN_HOST_RATIO` of the last good run is rejected
 and the previous table is kept. The last good run and last error are recorded in
 `redos_export_status`.
@@ -85,7 +85,7 @@ DNS_SERVER=<dns-server-ip>
 IPAM_DB=/data/ipam.db
 EXPORT_INTERVAL_SECONDS=43200
 MIN_HOST_RATIO=0.5
-IPAM_VOLUME=slashipam-dev_ipam-data
+IPAM_VOLUME=ipam-data
 ```
 
 ```bash
